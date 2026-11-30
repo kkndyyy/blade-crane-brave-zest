@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useEditor } from "@/lib/store";
 import { getCell, isDataRow, type TsvTable } from "@/lib/d2/tsv";
-import { isSlamtrapMonster } from "@/lib/d2/labels";
+import type { StringTable } from "@/lib/d2/strings";
+import { isSlamtrapMonster, DIFF_KO, type Difficulty } from "@/lib/d2/labels";
 import {
   EL_MODES,
   EL_TYPES,
@@ -16,6 +17,15 @@ import {
   monsterDiffCol,
   umodLabel,
 } from "@/lib/d2/monsterStats";
+import {
+  DROP_KINDS,
+  countTcUsers,
+  dedicatedTcName,
+  findTcRow,
+  isDedicatedTc,
+  tcColumn,
+  type DropKindId,
+} from "@/lib/d2/monsterDrops";
 import { DataGrid, SearchField } from "./DataGrid";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +42,7 @@ const FILTERS = [
 const TABS = [
   { id: "stats", label: "능력치" },
   { id: "resist", label: "저항" },
+  { id: "drops", label: "드랍" },
   { id: "effects", label: "특수효과" },
   { id: "skills", label: "스킬" },
 ] as const;
@@ -45,6 +56,12 @@ export function MonsterTable() {
   const table = useEditor((s) => s.tables.monstats);
   const monprop = useEditor((s) => s.tables.monprop);
   const superuniques = useEditor((s) => s.tables.superuniques);
+  const treasure = useEditor((s) => s.tables.treasure);
+  const misc = useEditor((s) => s.tables.misc);
+  const armor = useEditor((s) => s.tables.armor);
+  const weapons = useEditor((s) => s.tables.weapons);
+  const uniqueItems = useEditor((s) => s.tables.uniqueItems);
+  const setItems = useEditor((s) => s.tables.setItems);
   const strings = useEditor((s) => s.strings);
   const search = useEditor((s) => s.search);
   const setSearch = useEditor((s) => s.setSearch);
@@ -141,6 +158,13 @@ export function MonsterTable() {
           setTab={setTab}
           monprop={monprop}
           superuniques={superuniques}
+          treasure={treasure}
+          misc={misc}
+          armor={armor}
+          weapons={weapons}
+          uniqueItems={uniqueItems}
+          setItems={setItems}
+          strings={strings}
           onChange={(col, val) => patchCell("monstats", selected!, col, val)}
           onScale={(kind, factor) => {
             const n = scaleMonsterCombat(selected!, kind, factor);
@@ -191,6 +215,13 @@ function MonsterDetail({
   setTab,
   monprop,
   superuniques,
+  treasure,
+  misc,
+  armor,
+  weapons,
+  uniqueItems,
+  setItems,
+  strings,
   onChange,
   onScale,
   onClose,
@@ -203,6 +234,13 @@ function MonsterDetail({
   setTab: (t: TabId) => void;
   monprop?: TsvTable;
   superuniques?: TsvTable;
+  treasure?: TsvTable;
+  misc?: TsvTable;
+  armor?: TsvTable;
+  weapons?: TsvTable;
+  uniqueItems?: TsvTable;
+  setItems?: TsvTable;
+  strings: StringTable;
   onChange: (col: string, val: string) => void;
   onScale: (kind: "hp" | "damage", factor: number) => void;
   onClose: () => void;
@@ -261,6 +299,21 @@ function MonsterDetail({
           <p className="mt-3 text-xs text-fg-muted">100 이상이면 해당 속성 면역입니다. 음수는 약점입니다.</p>
           <DiffGrid table={table} row={row} rows={MONSTER_RESIST_ROWS} onChange={onChange} />
         </>
+      ) : null}
+      {tab === "drops" ? (
+        <DropsPanel
+          monstats={table}
+          row={row}
+          rowIndex={rowIndex}
+          treasure={treasure}
+          misc={misc}
+          armor={armor}
+          weapons={weapons}
+          uniqueItems={uniqueItems}
+          setItems={setItems}
+          strings={strings}
+          onChange={onChange}
+        />
       ) : null}
       {tab === "effects" ? (
         <EffectsPanel
@@ -642,5 +695,191 @@ function NumField({ label, value, onChange }: { label: string; value: string; on
       <span className="text-xs text-fg-muted">{label}</span>
       <Input className="mt-1 h-10" value={value} onChange={(e) => onChange(e.target.value)} />
     </label>
+  );
+}
+
+function itemNameMap(
+  strings: StringTable,
+  tables: (TsvTable | undefined)[],
+  uniqueItems?: TsvTable,
+  setItems?: TsvTable,
+): Map<string, string> {
+  const names = new Map<string, string>();
+  const put = (code: string, key: string, fallback: string) => {
+    const c = code.trim();
+    if (!c) return;
+    const label = strings.display(key, strings.display(c, fallback || c));
+    if (label) names.set(c.toLowerCase(), label);
+  };
+  for (const table of tables) {
+    if (!table) continue;
+    for (const row of table.rows) {
+      if (!isDataRow(row)) continue;
+      const code = getCell(row, table, "code") || getCell(row, table, "normcode");
+      put(code, getCell(row, table, "namestr") || code, getCell(row, table, "name"));
+    }
+  }
+  for (const table of [uniqueItems, setItems]) {
+    if (!table) continue;
+    for (const row of table.rows) {
+      if (!isDataRow(row)) continue;
+      const index = getCell(row, table, "index");
+      put(index, index, getCell(row, table, "*ItemName"));
+    }
+  }
+  return names;
+}
+
+function DropsPanel({
+  monstats,
+  row,
+  rowIndex,
+  treasure,
+  misc,
+  armor,
+  weapons,
+  uniqueItems,
+  setItems,
+  strings,
+  onChange,
+}: {
+  monstats: TsvTable;
+  row: string[];
+  rowIndex: number;
+  treasure?: TsvTable;
+  misc?: TsvTable;
+  armor?: TsvTable;
+  weapons?: TsvTable;
+  uniqueItems?: TsvTable;
+  setItems?: TsvTable;
+  strings: StringTable;
+  onChange: (col: string, val: string) => void;
+}) {
+  const difficulty = useEditor((s) => s.difficulty);
+  const setDifficulty = useEditor((s) => s.setDifficulty);
+  const patchCell = useEditor((s) => s.patchCell);
+  const cloneMonsterDropTc = useEditor((s) => s.cloneMonsterDropTc);
+  const [kind, setKind] = useState<DropKindId>("normal");
+
+  const names = useMemo(
+    () => itemNameMap(strings, [misc, armor, weapons], uniqueItems, setItems),
+    [strings, misc, armor, weapons, uniqueItems, setItems],
+  );
+  const kindMeta = DROP_KINDS.find((k) => k.id === kind) ?? DROP_KINDS[0]!;
+  const column = tcColumn(kindMeta.base, difficulty);
+  const tcName = getCell(row, monstats, column).trim();
+  const tcIndex = treasure ? findTcRow(treasure, tcName) : -1;
+  const tcRow = treasure && tcIndex >= 0 ? treasure.rows[tcIndex] : undefined;
+  const users = tcName ? countTcUsers(monstats, tcName) : 0;
+  const dedicated = isDedicatedTc(tcName);
+
+  if (!treasure) {
+    return <p className="mt-3 text-sm text-fg-muted">보물 클래스 테이블이 없어 드랍을 고칠 수 없습니다.</p>;
+  }
+
+  const setItem = (slot: number, field: "Item" | "Prob", value: string) => {
+    if (tcIndex < 0) return;
+    patchCell("treasure", tcIndex, `${field}${slot}`, value);
+  };
+
+  const makeDedicated = () => {
+    const id = getCell(row, monstats, "Id") || `row${rowIndex}`;
+    const next = dedicatedTcName(id, kind, difficulty);
+    const ok = cloneMonsterDropTc(rowIndex, column, next);
+    if (ok) toast.success(`${DIFF_KO[difficulty]} ${kindMeta.label} 드랍을 ${next}로 분리했습니다`);
+    else toast.error("전용 보물 클래스를 만들지 못했습니다");
+  };
+
+  return (
+    <div className="mt-4 flex flex-col gap-4">
+      <p className="text-xs leading-relaxed text-fg-muted">
+        몬스터의 보물 클래스(TreasureClass)를 고르고, 그 안의 아이템 코드와 확률을 바꿉니다.
+        여러 몬스터가 같은 클래스를 쓰면 같이 바뀌므로, 이 몬스터만 바꾸려면 전용으로 복사하세요.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {(Object.keys(DIFF_KO) as Difficulty[]).map((d) => (
+          <Button key={d} size="sm" variant={difficulty === d ? "primary" : "secondary"} onClick={() => setDifficulty(d)}>
+            {DIFF_KO[d]}
+          </Button>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {DROP_KINDS.map((k) => (
+          <Button key={k.id} size="sm" variant={kind === k.id ? "primary" : "secondary"} onClick={() => setKind(k.id)}>
+            {k.label}
+          </Button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="min-w-[240px] flex-1">
+          <span className="text-xs text-fg-muted">보물 클래스 ({column})</span>
+          <Input className="mt-1 h-10 font-mono text-xs" value={tcName} onChange={(e) => onChange(column, e.target.value)} />
+        </label>
+        <Button size="sm" variant="secondary" onClick={makeDedicated}>
+          이 몬스터 전용으로 복사
+        </Button>
+      </div>
+      {tcName ? (
+        <div className="flex flex-wrap gap-2 text-xs">
+          {dedicated ? <Badge tone="ok">전용</Badge> : <Badge tone="muted">공유 {users}마리</Badge>}
+          {tcIndex < 0 ? <span className="text-fg-muted">이 이름의 보물 클래스가 없습니다. 전용으로 복사하면 만들어집니다.</span> : null}
+        </div>
+      ) : (
+        <p className="text-xs text-fg-muted">보물 클래스가 비어 있습니다. 이름을 넣거나 전용으로 복사하세요.</p>
+      )}
+      {tcRow ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {["Picks", "NoDrop", "level"].map((col) => (
+              <NumField
+                key={col}
+                label={col === "Picks" ? "뽑기 횟수 (Picks)" : col === "NoDrop" ? "노드랍 가중치" : "레벨"}
+                value={getCell(tcRow, treasure, col)}
+                onChange={(v) => patchCell("treasure", tcIndex, col, v)}
+              />
+            ))}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] text-left text-sm">
+              <thead>
+                <tr className="text-xs text-fg-muted">
+                  <th className="py-2 pr-3 font-medium">#</th>
+                  <th className="py-2 pr-3 font-medium">아이템 / 하위 클래스</th>
+                  <th className="py-2 pr-3 font-medium">확률</th>
+                  <th className="py-2 font-medium">이름</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => {
+                  const code = getCell(tcRow, treasure, `Item${n}`);
+                  const label = names.get(code.trim().toLowerCase()) || "";
+                  return (
+                    <tr key={n} className="border-t border-border">
+                      <td className="py-1.5 pr-3 text-fg-muted">{n}</td>
+                      <td className="py-1.5 pr-3">
+                        <Input
+                          className="h-9 font-mono text-xs"
+                          value={code}
+                          placeholder="코드 또는 보물 클래스"
+                          onChange={(e) => setItem(n, "Item", e.target.value)}
+                        />
+                      </td>
+                      <td className="py-1.5 pr-3">
+                        <Input
+                          className="h-9 w-24 tabular-nums"
+                          value={getCell(tcRow, treasure, `Prob${n}`)}
+                          onChange={(e) => setItem(n, "Prob", e.target.value)}
+                        />
+                      </td>
+                      <td className="py-1.5 text-xs text-fg-muted">{label}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+    </div>
   );
 }

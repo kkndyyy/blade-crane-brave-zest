@@ -1,5 +1,5 @@
 {
-  "version": "1.6.25",
-  "released": "2026-11-21",
-  "notes": "Bulk-set rune TC NoDrop to a typed value (ladders and Countess rune rows)"
+  "version": "1.6.26",
+  "released": "2026-11-30",
+  "notes": "Per-monster drop editor: assign or clone a treasure class and set its items"
 }

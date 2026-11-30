@@ -12,6 +12,7 @@ import { applyAllBeltsSixteen } from "./d2/belts";
 import { ensureElemSkillProperties } from "./d2/itemProps";
 import { applyRuneOpmSplitDouble, applySetAmuletTransmute, emptyCubeRow } from "./d2/cubeRecipes";
 import { fillStringGaps, indexStringTexts } from "./d2/stringRepair";
+import { cloneTreasureClass } from "./d2/monsterDrops";
 import { applyHireableIcons, matchingHirelingRows, hireSkillColumns, type HireSkillScope } from "./d2/hirelings";
 import { applyRuneDropRateScale, applyRuneTcNoDrop, applyVanillaRuneNoDrop, restoreRuneDropRate } from "./d2/runeDrops";
 import { applyVanillaItemRatio, applyVanillaTcQuality } from "./d2/vanillaDrops";
@@ -85,6 +86,7 @@ type EditorState = {
   setAllBeltsSixteen: (enabled: boolean) => void;
   setRuneOpmSplitDouble: (enabled: boolean) => void;
   setSetAmuletTransmute: (enabled: boolean) => number;
+  cloneMonsterDropTc: (rowIndex: number, column: string, newName: string) => boolean;
   addCubeRecipe: () => number;
   duplicateCubeRecipe: (rowIndex: number) => number;
   setHireableSkillIcons: (enabled: boolean) => void;
@@ -718,6 +720,24 @@ export const useEditor = create<EditorState>((set, get) => ({
       dirty: true,
     });
     return result.recipes;
+  },
+
+  cloneMonsterDropTc: (rowIndex, column, newName) => {
+    const monstats = get().tables.monstats;
+    const treasure = get().tables.treasure;
+    if (!monstats || !treasure) return false;
+    const nextMon = cloneTable(monstats);
+    const nextTc = cloneTable(treasure);
+    const monRow = nextMon.rows[rowIndex];
+    if (!monRow || !newName.trim()) return false;
+    const source = getCell(monRow, nextMon, column);
+    cloneTreasureClass(nextTc, source, newName.trim());
+    setCell(monRow, nextMon, column, newName.trim());
+    set({
+      tables: { ...get().tables, monstats: nextMon, treasure: nextTc },
+      dirty: true,
+    });
+    return true;
   },
 
   addCubeRecipe: () => {

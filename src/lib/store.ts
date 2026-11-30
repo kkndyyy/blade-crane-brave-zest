@@ -11,6 +11,7 @@ import { applyAllNpcsSellAllPotions, applyVendorStock, type VendorTableKey } fro
 import { applyAllBeltsSixteen } from "./d2/belts";
 import { ensureElemSkillProperties } from "./d2/itemProps";
 import { applyRuneOpmSplitDouble, applySetAmuletTransmute, emptyCubeRow } from "./d2/cubeRecipes";
+import { fillStringGaps, indexStringTexts } from "./d2/stringRepair";
 import { applyHireableIcons, matchingHirelingRows, hireSkillColumns, type HireSkillScope } from "./d2/hirelings";
 import { applyRuneDropRateScale, applyRuneTcNoDrop, applyVanillaRuneNoDrop, restoreRuneDropRate } from "./d2/runeDrops";
 import { applyVanillaItemRatio, applyVanillaTcQuality } from "./d2/vanillaDrops";
@@ -51,6 +52,9 @@ type EditorState = {
   tables: Tables;
   strings: StringTable;
   stringFiles: Record<string, StringEntry[]>;
+  knownStringKeys: Set<string>;
+  maxStringId: number;
+  stringScanComplete: boolean;
   dirty: boolean;
   error: string | null;
   loading: boolean;
@@ -241,6 +245,9 @@ export const useEditor = create<EditorState>((set, get) => ({
   tables: {},
   strings: new StringTable(),
   stringFiles: {},
+  knownStringKeys: new Set<string>(),
+  maxStringId: 0,
+  stringScanComplete: false,
   dirty: false,
   error: null,
   loading: false,
@@ -271,6 +278,26 @@ export const useEditor = create<EditorState>((set, get) => ({
           "MPQ에서 엑셀 테이블을 찾지 못했습니다. 엽굵/D2R 데이터(data\\global\\excel)가 들어 있는 파일인지 확인하세요.",
         );
       }
+      const scanned: string[] = [];
+      let extraStringFiles = 0;
+      for (const file of archive.files) {
+        const name = file.name.replace(/\//g, "\\").toLowerCase();
+        if (!name.endsWith(".json") || !name.includes("\\lng\\strings")) continue;
+        try {
+          scanned.push(archive.extractText(file.name));
+          if (
+            !name.endsWith("\\item-names.json") &&
+            !name.endsWith("\\item-runes.json") &&
+            !name.endsWith("\\skills.json") &&
+            !name.endsWith("\\monsters.json")
+          ) {
+            extraStringFiles += 1;
+          }
+        } catch {
+          /* unreadable string table */
+        }
+      }
+      const indexed = indexStringTexts(scanned);
       const ready = withElemSkillProps(tables, false);
       set({
         source: "mpq",
@@ -280,6 +307,9 @@ export const useEditor = create<EditorState>((set, get) => ({
         tables: ready.tables,
         strings,
         stringFiles,
+        knownStringKeys: indexed.keys,
+        maxStringId: indexed.maxId,
+        stringScanComplete: extraStringFiles > 0,
         dirty: ready.dirty,
         loading: false,
         error: null,
@@ -304,6 +334,7 @@ export const useEditor = create<EditorState>((set, get) => ({
         }),
       );
       const { tables, strings, stringFiles } = ingestTexts(texts);
+      const indexed = indexStringTexts(Object.values(texts));
       const ready = withElemSkillProps(tables, false);
       set({
         source: "sample",
@@ -313,6 +344,9 @@ export const useEditor = create<EditorState>((set, get) => ({
         tables: ready.tables,
         strings,
         stringFiles,
+        knownStringKeys: indexed.keys,
+        maxStringId: indexed.maxId,
+        stringScanComplete: false,
         dirty: ready.dirty,
         loading: false,
         error: null,
@@ -638,17 +672,40 @@ export const useEditor = create<EditorState>((set, get) => ({
     const files = { ...get().stringFiles };
     const path = STRINGS.itemNames;
     let names = [...(files[path] ?? [])];
+    let nextId = get().maxStringId;
     if (enabled) {
       for (const n of result.names) {
-        const i = names.findIndex((e) => e.Key === n.key);
-        if (i >= 0) names[i] = { ...names[i], ...n };
-        else names.push(n);
+        const i = names.findIndex((e) => (e.Key || "").toLowerCase() === n.Key.toLowerCase());
+        if (i >= 0) {
+          names[i] = { ...names[i], enUS: n.enUS, koKR: n.koKR };
+          continue;
+        }
+        const row: StringEntry = { Key: n.Key, enUS: n.enUS, koKR: n.koKR };
+        if (nextId > 0) {
+          nextId += 1;
+          row.id = nextId;
+        }
+        names.push(row);
       }
     } else {
       const drop = new Set(names.filter((e) => e.Key?.startsWith("AmuSet")).map((e) => e.Key));
       names = names.filter((e) => !e.Key || !drop.has(e.Key));
     }
     files[path] = names;
+    if (enabled) {
+      const filled = fillStringGaps({
+        monstats: get().tables.monstats,
+        uniqueItems: nextUniques,
+        itemNames: names,
+        monsters: files[STRINGS.monsters] ?? [],
+        knownKeys: get().knownStringKeys,
+        maxStringId: nextId,
+        partial: !get().stringScanComplete,
+      });
+      files[path] = filled.itemNames;
+      if (files[STRINGS.monsters] || filled.addedMonsters.length) files[STRINGS.monsters] = filled.monsters;
+      nextId = [...filled.itemNames, ...filled.monsters].reduce((m, e) => Math.max(m, e.id ?? 0), nextId);
+    }
     set({
       tables: {
         ...get().tables,
@@ -657,6 +714,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       },
       stringFiles: files,
       strings: stringsFromFiles(files),
+      maxStringId: nextId,
       dirty: true,
     });
     return result.recipes;
@@ -847,6 +905,18 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   exportMpq: () => {
     const { tables, originalTexts, archive, fileName, source, stringFiles } = get();
+    const filled = fillStringGaps({
+      monstats: tables.monstats,
+      uniqueItems: tables.uniqueItems,
+      itemNames: stringFiles[STRINGS.itemNames] ?? [],
+      monsters: stringFiles[STRINGS.monsters] ?? [],
+      knownKeys: get().knownStringKeys,
+      maxStringId: get().maxStringId,
+      partial: !get().stringScanComplete,
+    });
+    const files = { ...stringFiles };
+    if (stringFiles[STRINGS.itemNames] || filled.addedItems.length) files[STRINGS.itemNames] = filled.itemNames;
+    if (stringFiles[STRINGS.monsters] || filled.addedMonsters.length) files[STRINGS.monsters] = filled.monsters;
     const replacements = new Map<string, Uint8Array>();
     (Object.keys(TABLE_PATH) as (keyof Tables)[]).forEach((key) => {
       if (SKIP_EXPORT.has(key)) return;
@@ -858,7 +928,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       if (orig && orig.replace(/\r\n/g, "\n") === text.replace(/\r\n/g, "\n")) return;
       replacements.set(normalizeName(path), encodeText(text));
     });
-    for (const [path, entries] of Object.entries(stringFiles)) {
+    for (const [path, entries] of Object.entries(files)) {
       const text = serializeStringJson(entries);
       const orig = originalTexts[path];
       if (orig && orig.replace(/\r\n/g, "\n") === text.replace(/\r\n/g, "\n")) continue;
@@ -877,15 +947,15 @@ export const useEditor = create<EditorState>((set, get) => ({
       );
       return { bytes: archive.rebuild(replacements), name: outName, omittedBins: omitted.size };
     }
-    const files = Object.entries(originalTexts).map(([name, text]) => {
+    const packed = Object.entries(originalTexts).map(([name, text]) => {
       const n = normalizeName(name);
       const edited = replacements.get(n);
       return { name: n, data: edited ?? encodeText(text) };
     });
     for (const [name, data] of replacements) {
-      if (!files.some((f) => f.name === name)) files.push({ name, data });
+      if (!packed.some((f) => f.name === name)) packed.push({ name, data });
     }
-    return { bytes: buildMpqFromFiles(files), name: outName, omittedBins: 0 };
+    return { bytes: buildMpqFromFiles(packed), name: outName, omittedBins: 0 };
   },
 
   changedCount: () => {

@@ -1,6 +1,6 @@
 import { getCell, isDataRow, type TsvTable } from "./tsv.ts";
 
-export type StringEntry = { Key?: string; enUS?: string; koKR?: string };
+export type StringEntry = { id?: number; Key?: string; enUS?: string; koKR?: string };
 
 const COLOR_RE = /\u00ffc./g;
 const PUA_RE = /[\uE000-\uF8FF]/g;

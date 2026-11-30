@@ -176,6 +176,7 @@ export function CubeTable() {
           <span className="mt-0.5 block text-xs text-fg-muted leading-relaxed">
             풀세트 + 형상변환보석 10개 + 매직/레어 목걸이 → 해당 세트 옵션이 붙은 목걸이.
             시곤·불멸의 왕·파괴된 디아블로는 재료 종류가 7칸이라 보석 대신 풀세트+목걸이만 넣습니다.
+            저장할 때 목걸이 이름과, MonStats가 못 찾던 몬스터 키를 문자열 표에 넣어 -txt 기동 오류를 막습니다.
           </span>
         </span>
       </label>

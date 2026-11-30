@@ -388,7 +388,7 @@ function findUnique(uniques: TsvTable, index: string): string[] | undefined {
   return uniques.rows.find((r) => isDataRow(r) && getCell(r, uniques, "index").trim().toLowerCase() === want);
 }
 
-export type SetAmuletString = { key: string; enUS: string; koKR: string };
+export type SetAmuletString = { Key: string; enUS: string; koKR: string };
 
 type NameEntry = { Key?: string; enUS?: string; koKR?: string };
 
@@ -455,7 +455,7 @@ export function applySetAmuletTransmute(
       setCell(copy, uniques, "*ItemName", withSuffix(commentName || fallback, "Amulet"));
       uniques.rows.push(copy);
       nUni += 1;
-      names.push({ key: amuIndex, enUS, koKR });
+      names.push({ Key: amuIndex, enUS, koKR });
     }
     if (uniques && !findUnique(uniques, amuIndex)) continue;
 

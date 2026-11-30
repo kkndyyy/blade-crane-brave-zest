@@ -154,7 +154,7 @@ describe("set amulet transmute", () => {
       assert.ok(ins.some((p) => p.tokens.includes("amu") && (p.tokens.includes("mag") || p.tokens.includes("rar"))));
       assert.ok(getCell(row, cube, "output").startsWith("AmuSet"));
     }
-    const civerb = names.find((n) => n.Key === "AmuSetCiverb's Vestments") || on.names.find((n) => n.key === "AmuSetCiverb's Vestments");
+    const civerb = names.find((n) => n.Key === "AmuSetCiverb's Vestments") || on.names.find((n) => n.Key === "AmuSetCiverb's Vestments");
     assert.ok(civerb?.koKR?.includes("목걸이"));
 
     const off = applySetAmuletTransmute(cube, uniques, false);

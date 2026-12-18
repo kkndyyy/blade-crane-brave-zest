@@ -16,6 +16,7 @@ import {
   findSuperUniqueRows,
   monsterDiffCol,
   umodLabel,
+  type MonsterDifficulty,
 } from "@/lib/d2/monsterStats";
 import {
   DROP_KINDS,
@@ -47,7 +48,7 @@ const TABS = [
   { id: "skills", label: "스킬" },
 ] as const;
 
-const LIST_COLS = ["Level", "Level(H)", "minHP", "MinHP(H)", "A1MinD", "A1MaxD", "A1MinD(H)", "A1MaxD(H)", "boss", "enabled"];
+const LIST_COLS = ["Level", "minHP", "MinHP(N)", "MinHP(H)", "A1MinD", "A1MinD(N)", "A1MinD(H)", "AC", "AC(N)", "AC(H)", "boss", "enabled"];
 
 type FilterId = (typeof FILTERS)[number]["id"];
 type TabId = (typeof TABS)[number]["id"];
@@ -64,25 +65,42 @@ function BulkCombatScale({
   hp,
   damage,
   defense,
+  diffs,
   onHp,
   onDamage,
   onDefense,
+  onToggleDiff,
   onApply,
 }: {
   hp: string;
   damage: string;
   defense: string;
+  diffs: MonsterDifficulty[];
   onHp: (v: string) => void;
   onDamage: (v: string) => void;
   onDefense: (v: string) => void;
+  onToggleDiff: (id: MonsterDifficulty) => void;
   onApply: () => void;
 }) {
   return (
     <div className="rounded-xl border border-border bg-bg-elevated px-4 py-3">
       <p className="text-sm font-medium">전체 몬스터 능력치 배율</p>
       <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
-        데이터 행 전체에 곱합니다. 체력은 최소·최대 HP, 공격력은 평타·스킬·속성 피해, 방어력은 AC입니다. 노멀·NM·헬을 같이 바꿉니다. 1은 그대로 둡니다.
+        고른 난이도의 칸만 곱합니다. 체력은 최소·최대 HP, 공격력은 평타·스킬·속성 피해, 방어력은 AC입니다. 1은 그대로 둡니다.
       </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {(
+          [
+            ["normal", "노멀"],
+            ["nightmare", "NM"],
+            ["hell", "헬"],
+          ] as const
+        ).map(([id, label]) => (
+          <Button key={id} size="sm" variant={diffs.includes(id) ? "primary" : "secondary"} onClick={() => onToggleDiff(id)}>
+            {label}
+          </Button>
+        ))}
+      </div>
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <ScaleField label="체력" value={hp} onChange={onHp} />
         <ScaleField label="공격력" value={damage} onChange={onDamage} />
@@ -125,6 +143,8 @@ export function MonsterTable() {
   const [hpMul, setHpMul] = useState("1");
   const [dmgMul, setDmgMul] = useState("1");
   const [acMul, setAcMul] = useState("1");
+  const [diffs, setDiffs] = useState<MonsterDifficulty[]>(["normal", "nightmare", "hell"]);
+  const [scaleTick, setScaleTick] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [filter, setFilter] = useState<FilterId>("all");
   const [tab, setTab] = useState<TabId>("stats");
@@ -186,9 +206,13 @@ export function MonsterTable() {
         hp={hpMul}
         damage={dmgMul}
         defense={acMul}
+        diffs={diffs}
         onHp={setHpMul}
         onDamage={setDmgMul}
         onDefense={setAcMul}
+        onToggleDiff={(id) =>
+          setDiffs((cur) => (cur.includes(id) ? cur.filter((d) => d !== id) : [...cur, id]))
+        }
         onApply={() => {
           const hp = parseScale(hpMul);
           const damage = parseScale(dmgMul);
@@ -197,12 +221,22 @@ export function MonsterTable() {
             toast.error("배율은 0보다 큰 숫자로 입력하세요");
             return;
           }
+          if (!diffs.length) {
+            toast.error("적용할 난이도를 하나 이상 고르세요");
+            return;
+          }
           if (hp === 1 && damage === 1 && defense === 1) {
             toast.message("배율이 모두 1이라 바뀌는 값이 없습니다");
             return;
           }
-          const result = scaleAllMonsterCombat({ hp, damage, defense });
-          toast.success(`몬스터 ${result.monsters}마리, ${result.cells}칸에 배율을 적용했습니다`);
+          const result = scaleAllMonsterCombat({ hp, damage, defense }, diffs);
+          setScaleTick((n) => n + 1);
+          const bits = [
+            diffs.includes("normal") ? `노멀 ${result.byDiff.normal}` : "",
+            diffs.includes("nightmare") ? `NM ${result.byDiff.nightmare}` : "",
+            diffs.includes("hell") ? `헬 ${result.byDiff.hell}` : "",
+          ].filter(Boolean);
+          toast.success(`몬스터 ${result.monsters}마리 · ${bits.join(" · ")}칸`);
         }}
       />
 
@@ -230,6 +264,7 @@ export function MonsterTable() {
 
       {selectedRow && isDataRow(selectedRow) ? (
         <MonsterDetail
+          key={scaleTick}
           table={table}
           row={selectedRow}
           rowIndex={selected!}
@@ -248,7 +283,7 @@ export function MonsterTable() {
           onChange={(col, val) => patchCell("monstats", selected!, col, val)}
           onScale={(kind, factor) => {
             const n = scaleMonsterCombat(selected!, kind, factor);
-            toast.success(kind === "hp" ? `HP를 ×${factor} (난이도 ${n}칸)` : `피해를 ×${factor} (난이도 ${n}칸)`);
+            toast.success(kind === "hp" ? `HP ${n}칸 (노멀·NM·헬)` : `피해 ${n}칸 (노멀·NM·헬)`);
           }}
           onClose={() => setSelected(null)}
         />

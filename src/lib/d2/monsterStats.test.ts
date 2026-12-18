@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { elTypeLabel, monsterDiffCol, scaleAllMonsterStats, umodLabel } from "./monsterStats.ts";
+import { elTypeLabel, monsterDiffCol, scaleAllMonsterStats, columnsForDifficulty, MONSTER_HP_COLS, umodLabel } from "./monsterStats.ts";
 import { parseTsv } from "./tsv.ts";
 import { getCell } from "./tsv.ts";
 
@@ -29,7 +29,11 @@ describe("monsterStats", () => {
       ].join("\n"),
     );
     const result = scaleAllMonsterStats(table, { hp: 2, damage: 3, defense: 0.5 });
-    assert.deepEqual(result, { monsters: 2, cells: 14 });
+    assert.equal(result.monsters, 2);
+    assert.equal(result.cells, 14);
+    assert.equal(result.byDiff.normal, 8);
+    assert.equal(result.byDiff.nightmare, 0);
+    assert.equal(result.byDiff.hell, 6);
     const fallen = table.rows[0]!;
     assert.equal(getCell(fallen, table, "minHP"), "20");
     assert.equal(getCell(fallen, table, "MinHP(H)"), "80");
@@ -39,5 +43,8 @@ describe("monsterStats", () => {
     assert.equal(getCell(fallen, table, "AC(H)"), "15");
     const npc = table.rows[1]!;
     assert.equal(getCell(npc, table, "minHP"), "200");
+    const onlyHell = scaleAllMonsterStats(parseTsv("Id\tminHP\tMinHP(H)\nfallen\t10\t40\n"), { hp: 2, damage: 1, defense: 1 }, ["hell"]);
+    assert.deepEqual(onlyHell.byDiff, { normal: 0, nightmare: 0, hell: 1 });
+    assert.equal(columnsForDifficulty(MONSTER_HP_COLS, "nightmare").join(","), "MinHP(N),MaxHP(N)");
   });
 });

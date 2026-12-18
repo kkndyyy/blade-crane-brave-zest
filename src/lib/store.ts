@@ -17,7 +17,7 @@ import { applyHireableIcons, matchingHirelingRows, hireSkillColumns, type HireSk
 import { applyRuneDropRateScale, applyRuneTcNoDrop, applyVanillaRuneNoDrop, restoreRuneDropRate } from "./d2/runeDrops";
 import { applyVanillaItemRatio, applyVanillaTcQuality } from "./d2/vanillaDrops";
 import { FIGURE_TYPES, RUNE_TYPES, isSlamtrapMonster, type Difficulty } from "./d2/labels";
-import { MONSTER_DMG_COLS, MONSTER_HP_COLS, scaleAllMonsterStats, scaleMonsterCells } from "./d2/monsterStats";
+import { MONSTER_DMG_COLS, MONSTER_HP_COLS, scaleAllMonsterStats, scaleMonsterCells, type MonsterDifficulty } from "./d2/monsterStats";
 
 export type SourceKind = "empty" | "sample" | "mpq";
 
@@ -99,7 +99,10 @@ type EditorState = {
   resetRuneDropRate: () => number;
   scaleSkillDamage: (factor: number, classFilter: string) => void;
   scaleMonsterCombat: (rowIndex: number, kind: "hp" | "damage", factor: number) => number;
-  scaleAllMonsterCombat: (factors: { hp: number; damage: number; defense: number }) => { monsters: number; cells: number };
+  scaleAllMonsterCombat: (
+    factors: { hp: number; damage: number; defense: number },
+    difficulties?: readonly MonsterDifficulty[],
+  ) => { monsters: number; cells: number; byDiff: Record<MonsterDifficulty, number> };
   resetTable: (tableKey: keyof Tables) => void;
   exportMpq: () => { bytes: Uint8Array; name: string; omittedBins: number };
   changedCount: () => number;
@@ -908,11 +911,11 @@ export const useEditor = create<EditorState>((set, get) => ({
     return n;
   },
 
-  scaleAllMonsterCombat: (factors) => {
+  scaleAllMonsterCombat: (factors, difficulties) => {
     const table = get().tables.monstats;
-    if (!table) return { monsters: 0, cells: 0 };
+    if (!table) return { monsters: 0, cells: 0, byDiff: { normal: 0, nightmare: 0, hell: 0 } };
     const next = cloneTable(table);
-    const result = scaleAllMonsterStats(next, factors);
+    const result = scaleAllMonsterStats(next, factors, difficulties);
     if (result.cells) set({ tables: { ...get().tables, monstats: next }, dirty: true });
     return result;
   },

@@ -136,6 +136,16 @@ export const MONSTER_HP_COLS = ["minHP", "maxHP", "MinHP(N)", "MaxHP(N)", "MinHP
 
 export const MONSTER_AC_COLS = ["AC", "AC(N)", "AC(H)"];
 
+export type MonsterDifficulty = "normal" | "nightmare" | "hell";
+
+export function columnsForDifficulty(cols: readonly string[], difficulty: MonsterDifficulty): string[] {
+  return cols.filter((col) => {
+    if (col.endsWith("(N)")) return difficulty === "nightmare";
+    if (col.endsWith("(H)")) return difficulty === "hell";
+    return difficulty === "normal";
+  });
+}
+
 export const MONSTER_DMG_COLS = [
   "A1MinD",
   "A1MaxD",
@@ -192,7 +202,7 @@ export function findSuperUniqueRows(table: TsvTable | undefined, monsterId: stri
   return out;
 }
 
-/** Scale filled numeric cells. Empty and non-positive values are left alone. Caps at 32767. */
+/** Scale filled numeric cells. Empty and non-positive values are left alone. */
 export function scaleMonsterCells(row: string[], table: TsvTable, cols: readonly string[], factor: number): number {
   if (!Number.isFinite(factor) || factor === 1) return 0;
   let n = 0;
@@ -202,7 +212,7 @@ export function scaleMonsterCells(row: string[], table: TsvTable, cols: readonly
     const src = num(raw, 0);
     if (src <= 0) continue;
     let v = Math.round(src * factor);
-    v = Math.min(32767, v);
+    if (v > 2_000_000_000) v = 2_000_000_000;
     v = factor < 1 ? Math.max(1, v) : Math.max(0, v);
     setCell(row, table, col, String(v));
     n += 1;
@@ -210,22 +220,30 @@ export function scaleMonsterCells(row: string[], table: TsvTable, cols: readonly
   return n;
 }
 
-/** Apply HP / damage / defense multipliers to every data row. A factor of 1 is a no-op. */
+/** Apply HP / damage / defense multipliers. A factor of 1 is a no-op. */
 export function scaleAllMonsterStats(
   table: TsvTable,
   factors: { hp: number; damage: number; defense: number },
-): { monsters: number; cells: number } {
+  difficulties: readonly MonsterDifficulty[] = ["normal", "nightmare", "hell"],
+): { monsters: number; cells: number; byDiff: Record<MonsterDifficulty, number> } {
+  const byDiff: Record<MonsterDifficulty, number> = { normal: 0, nightmare: 0, hell: 0 };
   let monsters = 0;
   let cells = 0;
+  const picked = new Set(difficulties);
   for (const row of table.rows) {
     if (!isDataRow(row)) continue;
-    const touched =
-      scaleMonsterCells(row, table, MONSTER_HP_COLS, factors.hp) +
-      scaleMonsterCells(row, table, MONSTER_DMG_COLS, factors.damage) +
-      scaleMonsterCells(row, table, MONSTER_AC_COLS, factors.defense);
+    let touched = 0;
+    for (const diff of picked) {
+      const n =
+        scaleMonsterCells(row, table, columnsForDifficulty(MONSTER_HP_COLS, diff), factors.hp) +
+        scaleMonsterCells(row, table, columnsForDifficulty(MONSTER_DMG_COLS, diff), factors.damage) +
+        scaleMonsterCells(row, table, columnsForDifficulty(MONSTER_AC_COLS, diff), factors.defense);
+      byDiff[diff] += n;
+      touched += n;
+    }
     if (!touched) continue;
     monsters += 1;
     cells += touched;
   }
-  return { monsters, cells };
+  return { monsters, cells, byDiff };
 }

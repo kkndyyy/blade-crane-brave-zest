@@ -1,5 +1,5 @@
 {
-  "version": "1.6.27",
+  "version": "1.6.28",
   "released": "2026-12-18",
-  "notes": "Bulk-scale every monster's HP, damage, and defense"
+  "notes": "Monster stat scale can target normal, nightmare, and hell separately"
 }

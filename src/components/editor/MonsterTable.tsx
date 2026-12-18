@@ -52,6 +52,58 @@ const LIST_COLS = ["Level", "Level(H)", "minHP", "MinHP(H)", "A1MinD", "A1MaxD",
 type FilterId = (typeof FILTERS)[number]["id"];
 type TabId = (typeof TABS)[number]["id"];
 
+function parseScale(raw: string): number | null {
+  const text = raw.trim();
+  if (!text) return 1;
+  const n = Number(text);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+
+function BulkCombatScale({
+  hp,
+  damage,
+  defense,
+  onHp,
+  onDamage,
+  onDefense,
+  onApply,
+}: {
+  hp: string;
+  damage: string;
+  defense: string;
+  onHp: (v: string) => void;
+  onDamage: (v: string) => void;
+  onDefense: (v: string) => void;
+  onApply: () => void;
+}) {
+  return (
+    <div className="rounded-xl border border-border bg-bg-elevated px-4 py-3">
+      <p className="text-sm font-medium">전체 몬스터 능력치 배율</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
+        데이터 행 전체에 곱합니다. 체력은 최소·최대 HP, 공격력은 평타·스킬·속성 피해, 방어력은 AC입니다. 노멀·NM·헬을 같이 바꿉니다. 1은 그대로 둡니다.
+      </p>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <ScaleField label="체력" value={hp} onChange={onHp} />
+        <ScaleField label="공격력" value={damage} onChange={onDamage} />
+        <ScaleField label="방어력" value={defense} onChange={onDefense} />
+        <Button size="sm" onClick={onApply}>
+          일괄 적용
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ScaleField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="w-28">
+      <span className="text-xs text-fg-muted">{label}</span>
+      <Input className="mt-1 h-10 tabular-nums" inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} />
+    </label>
+  );
+}
+
 export function MonsterTable() {
   const table = useEditor((s) => s.tables.monstats);
   const monprop = useEditor((s) => s.tables.monprop);
@@ -69,6 +121,10 @@ export function MonsterTable() {
   const resetTable = useEditor((s) => s.resetTable);
   const setSlamtrapSkillsDisabled = useEditor((s) => s.setSlamtrapSkillsDisabled);
   const scaleMonsterCombat = useEditor((s) => s.scaleMonsterCombat);
+  const scaleAllMonsterCombat = useEditor((s) => s.scaleAllMonsterCombat);
+  const [hpMul, setHpMul] = useState("1");
+  const [dmgMul, setDmgMul] = useState("1");
+  const [acMul, setAcMul] = useState("1");
   const [selected, setSelected] = useState<number | null>(null);
   const [filter, setFilter] = useState<FilterId>("all");
   const [tab, setTab] = useState<TabId>("stats");
@@ -125,6 +181,30 @@ export function MonsterTable() {
           ))}
         </div>
       </header>
+
+      <BulkCombatScale
+        hp={hpMul}
+        damage={dmgMul}
+        defense={acMul}
+        onHp={setHpMul}
+        onDamage={setDmgMul}
+        onDefense={setAcMul}
+        onApply={() => {
+          const hp = parseScale(hpMul);
+          const damage = parseScale(dmgMul);
+          const defense = parseScale(acMul);
+          if (hp == null || damage == null || defense == null) {
+            toast.error("배율은 0보다 큰 숫자로 입력하세요");
+            return;
+          }
+          if (hp === 1 && damage === 1 && defense === 1) {
+            toast.message("배율이 모두 1이라 바뀌는 값이 없습니다");
+            return;
+          }
+          const result = scaleAllMonsterCombat({ hp, damage, defense });
+          toast.success(`몬스터 ${result.monsters}마리, ${result.cells}칸에 배율을 적용했습니다`);
+        }}
+      />
 
       <label className="flex items-start gap-3 rounded-xl border border-border bg-bg-elevated px-4 py-3">
         <input

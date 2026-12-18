@@ -1,4 +1,4 @@
-import { getCell, isDataRow, type TsvTable } from "./tsv.ts";
+import { getCell, isDataRow, num, setCell, type TsvTable } from "./tsv.ts";
 
 export const MONSTER_DIFFS = [
   { suffix: "", label: "노멀" },
@@ -134,6 +134,8 @@ export const MONSTER_RESIST_ROWS: { base: string; label: string }[] = [
 
 export const MONSTER_HP_COLS = ["minHP", "maxHP", "MinHP(N)", "MaxHP(N)", "MinHP(H)", "MaxHP(H)"];
 
+export const MONSTER_AC_COLS = ["AC", "AC(N)", "AC(H)"];
+
 export const MONSTER_DMG_COLS = [
   "A1MinD",
   "A1MaxD",
@@ -188,4 +190,42 @@ export function findSuperUniqueRows(table: TsvTable | undefined, monsterId: stri
     if (getCell(row, table, "Class").trim().toLowerCase() === key) out.push(i);
   });
   return out;
+}
+
+/** Scale filled numeric cells. Empty and non-positive values are left alone. Caps at 32767. */
+export function scaleMonsterCells(row: string[], table: TsvTable, cols: readonly string[], factor: number): number {
+  if (!Number.isFinite(factor) || factor === 1) return 0;
+  let n = 0;
+  for (const col of cols) {
+    const raw = getCell(row, table, col);
+    if (!raw.trim()) continue;
+    const src = num(raw, 0);
+    if (src <= 0) continue;
+    let v = Math.round(src * factor);
+    v = Math.min(32767, v);
+    v = factor < 1 ? Math.max(1, v) : Math.max(0, v);
+    setCell(row, table, col, String(v));
+    n += 1;
+  }
+  return n;
+}
+
+/** Apply HP / damage / defense multipliers to every data row. A factor of 1 is a no-op. */
+export function scaleAllMonsterStats(
+  table: TsvTable,
+  factors: { hp: number; damage: number; defense: number },
+): { monsters: number; cells: number } {
+  let monsters = 0;
+  let cells = 0;
+  for (const row of table.rows) {
+    if (!isDataRow(row)) continue;
+    const touched =
+      scaleMonsterCells(row, table, MONSTER_HP_COLS, factors.hp) +
+      scaleMonsterCells(row, table, MONSTER_DMG_COLS, factors.damage) +
+      scaleMonsterCells(row, table, MONSTER_AC_COLS, factors.defense);
+    if (!touched) continue;
+    monsters += 1;
+    cells += touched;
+  }
+  return { monsters, cells };
 }

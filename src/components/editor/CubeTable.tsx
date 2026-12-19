@@ -93,6 +93,7 @@ export function CubeTable() {
   const addCubeRecipe = useEditor((s) => s.addCubeRecipe);
   const duplicateCubeRecipe = useEditor((s) => s.duplicateCubeRecipe);
   const setSetAmuletTransmute = useEditor((s) => s.setSetAmuletTransmute);
+  const profile = useEditor((s) => s.profile);
   const [selected, setSelected] = useState<number | null>(null);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
 
@@ -151,6 +152,7 @@ export function CubeTable() {
         </div>
       </header>
 
+      {profile === "reimagined" ? null : (
       <label className="flex items-start gap-3 rounded-xl border border-border bg-bg-elevated px-4 py-3">
         <input
           type="checkbox"
@@ -180,6 +182,7 @@ export function CubeTable() {
           </span>
         </span>
       </label>
+      )}
 
       {selectedRow && isDataRow(selectedRow) ? (
         <CubeDetail

@@ -5,6 +5,7 @@ import { DIFF_KO, type Difficulty } from "@/lib/d2/labels";
 import { colIndex, getCell, isDataRow, num } from "@/lib/d2/tsv";
 import { matchesDifficulty, isRuneTc, isFigureTc } from "@/lib/d2/paths";
 import { runeParentWeightStats } from "@/lib/d2/runeDrops";
+import { reimaginedDropStats, reimaginedKindLabel, type ReimaginedDropKind } from "@/lib/d2/reimaginedDrops";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DataGrid, SearchField } from "./DataGrid";
@@ -44,6 +45,8 @@ export function DropRates() {
   const applyVanillaRuneNoDrop = useEditor((s) => s.applyVanillaRuneNoDrop);
   const setRuneTcNoDrop = useEditor((s) => s.setRuneTcNoDrop);
   const resetRuneDropRate = useEditor((s) => s.resetRuneDropRate);
+  const profile = useEditor((s) => s.profile);
+  const scaleReimaginedDrops = useEditor((s) => s.scaleReimaginedDrops);
 
   const stats = useMemo(() => {
     if (!treasure) return null;
@@ -79,6 +82,10 @@ export function DropRates() {
   const runeWeight = useMemo(
     () => (treasure ? runeParentWeightStats(treasure, difficulty) : null),
     [treasure, difficulty],
+  );
+  const specialDrops = useMemo(
+    () => (treasure && profile === "reimagined" ? reimaginedDropStats(treasure) : null),
+    [treasure, profile],
   );
 
   const [uniqueBoost, setUniqueBoost] = useState(128);
@@ -140,7 +147,9 @@ export function DropRates() {
         <StatCard label="룬 TC 노드랍" value={stats?.runeNoDrop ?? "—"} hint={`${stats?.runeN ?? 0}개 클래스`} tone="rune" />
         <StatCard label="부모 TC 룬 가중" value={runeWeight?.avg ?? "—"} hint={`합 ${runeWeight?.weight ?? 0} · ${runeWeight?.n ?? 0}칸`} tone="rune" />
         <StatCard label="상자 Good / 노드랍" value={runeWeight ? `${runeWeight.chestGoodAvg} / ${runeWeight.chestNoDropAvg}` : "—"} hint={`${runeWeight?.chestN ?? 0}개 상자 TC`} tone="rune" />
-        <StatCard label="피규어 TC 노드랍" value={stats?.figNoDrop ?? "—"} hint={`${stats?.figN ?? 0}개 클래스`} tone="figure" />
+        {profile === "reimagined" ? null : (
+          <StatCard label="피규어 TC 노드랍" value={stats?.figNoDrop ?? "—"} hint={`${stats?.figN ?? 0}개 클래스`} tone="figure" />
+        )}
       </div>
 
       <section className="rounded-xl border border-border bg-bg-elevated p-4 sm:p-5">
@@ -258,6 +267,46 @@ export function DropRates() {
           </div>
         </div>
 
+        {specialDrops ? (
+          <div className="mt-6 rounded-lg border border-primary/30 bg-primary/5 p-4">
+            <h4 className="font-medium">리이매진드 특수 드랍</h4>
+            <p className="mt-1 text-xs text-fg-muted leading-relaxed">
+              부모 보물 클래스에서 해당 아이템이 뽑히는 가중치만 바꿉니다. 2배 / 2배 하락은 현재 값에 누적되고, 다른 드랍은 그대로 둡니다.
+            </p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {(Object.keys(specialDrops) as ReimaginedDropKind[]).map((kind) => (
+                <div key={kind} className="rounded-md border border-border bg-bg px-3 py-3">
+                  <p className="text-sm font-medium">{reimaginedKindLabel(kind)}</p>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    가중치 합 {specialDrops[kind].weight} · {specialDrops[kind].slots}칸
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        const n = scaleReimaginedDrops(kind, 0.5);
+                        toast.success(n ? `${reimaginedKindLabel(kind)} 2배 하락 · ${n}칸` : "바꿀 가중치가 없습니다");
+                      }}
+                    >
+                      2배 하락
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const n = scaleReimaginedDrops(kind, 2);
+                        toast.success(n ? `${reimaginedKindLabel(kind)} 2배 · ${n}칸` : "바꿀 가중치가 없습니다");
+                      }}
+                    >
+                      2배
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <BoostControl
             label="유니크 품질 보정"
@@ -276,8 +325,8 @@ export function DropRates() {
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button onClick={() => applyQualityBoost(difficulty, uniqueBoost, setBoost)}>보정값 적용</Button>
-          <Button variant="secondary" onClick={() => { scaleNoDrop("rune", difficulty, 0.5); scaleNoDrop("figure", difficulty, 0.5); }}>
-            룬·피규어 노드랍 절반
+          <Button variant="secondary" onClick={() => { scaleNoDrop("rune", difficulty, 0.5); if (profile !== "reimagined") scaleNoDrop("figure", difficulty, 0.5); }}>
+            {profile === "reimagined" ? "룬 노드랍 절반" : "룬·피규어 노드랍 절반"}
           </Button>
         </div>
       </section>

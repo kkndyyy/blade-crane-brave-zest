@@ -140,6 +140,7 @@ export function MonsterTable() {
   const setSlamtrapSkillsDisabled = useEditor((s) => s.setSlamtrapSkillsDisabled);
   const scaleMonsterCombat = useEditor((s) => s.scaleMonsterCombat);
   const scaleAllMonsterCombat = useEditor((s) => s.scaleAllMonsterCombat);
+  const profile = useEditor((s) => s.profile);
   const [hpMul, setHpMul] = useState("1");
   const [dmgMul, setDmgMul] = useState("1");
   const [acMul, setAcMul] = useState("1");
@@ -194,7 +195,7 @@ export function MonsterTable() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {FILTERS.map((f) => (
+          {FILTERS.filter((f) => profile !== "reimagined" || f.id !== "slamtrap").map((f) => (
             <Button key={f.id} size="sm" variant={filter === f.id ? "primary" : "secondary"} onClick={() => setFilter(f.id)}>
               {f.label}
             </Button>
@@ -240,6 +241,7 @@ export function MonsterTable() {
         }}
       />
 
+      {profile === "reimagined" ? null : (
       <label className="flex items-start gap-3 rounded-xl border border-border bg-bg-elevated px-4 py-3">
         <input
           type="checkbox"
@@ -261,6 +263,7 @@ export function MonsterTable() {
           </span>
         </span>
       </label>
+      )}
 
       {selectedRow && isDataRow(selectedRow) ? (
         <MonsterDetail

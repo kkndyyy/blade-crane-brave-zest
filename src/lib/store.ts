@@ -18,8 +18,13 @@ import { applyRuneDropRateScale, applyRuneTcNoDrop, applyVanillaRuneNoDrop, rest
 import { applyVanillaItemRatio, applyVanillaTcQuality } from "./d2/vanillaDrops";
 import { FIGURE_TYPES, RUNE_TYPES, isSlamtrapMonster, type Difficulty } from "./d2/labels";
 import { MONSTER_DMG_COLS, MONSTER_HP_COLS, scaleAllMonsterStats, scaleMonsterCells, type MonsterDifficulty } from "./d2/monsterStats";
+import { detectModProfile, type ModProfile } from "./d2/modProfile";
+import { scaleReimaginedDrop, type ReimaginedDropKind } from "./d2/reimaginedDrops";
+import { buildLoosePatch, isZipBytes, readLooseZip } from "./pack/looseZip";
 
 export type SourceKind = "empty" | "sample" | "mpq";
+export type PackageKind = "none" | "mpq" | "zip";
+export type { ModProfile };
 
 export type NavId = "drops" | "uniques" | "sets" | "runes" | "figures" | "skills" | "monsters" | "shops" | "potions" | "hirelings" | "cube" | "saves" | "files";
 
@@ -47,7 +52,11 @@ type Tables = Partial<{
 
 type EditorState = {
   source: SourceKind;
+  packageKind: PackageKind;
+  profile: ModProfile;
   fileName: string;
+  zipPrefix: string;
+  excelBinCount: number;
   archive: MpqArchive | null;
   originalTexts: Record<string, string>;
   tables: Tables;
@@ -94,6 +103,7 @@ type EditorState = {
   copyHirelingSkills: (rowIndex: number, scope: HireSkillScope, slots?: readonly number[]) => number;
   applyVanillaD2rDrops: () => void;
   scaleRuneDropRate: (diff: Difficulty, factor: number) => number;
+  scaleReimaginedDrops: (kind: ReimaginedDropKind, factor: number) => number;
   applyVanillaRuneNoDrop: () => number;
   setRuneTcNoDrop: (value: number) => number;
   resetRuneDropRate: () => number;
@@ -104,7 +114,7 @@ type EditorState = {
     difficulties?: readonly MonsterDifficulty[],
   ) => { monsters: number; cells: number; byDiff: Record<MonsterDifficulty, number> };
   resetTable: (tableKey: keyof Tables) => void;
-  exportMpq: () => { bytes: Uint8Array; name: string; omittedBins: number };
+  exportMpq: () => { bytes: Uint8Array; name: string; omittedBins: number; format: "mpq" | "zip" };
   changedCount: () => number;
 };
 
@@ -180,6 +190,18 @@ function ingestTexts(texts: Record<string, string>) {
   return { tables, strings, stringFiles };
 }
 
+function loadEditedTexts(texts: Record<string, string>, scanned: string[]) {
+  const { tables, strings, stringFiles } = ingestTexts(texts);
+  const indexed = indexStringTexts(scanned.length ? scanned : Object.values(texts));
+  const ready = withElemSkillProps(tables, false);
+  const profile = detectModProfile({
+    modinfo: texts["modinfo.json"],
+    misc: ready.tables.misc,
+    treasure: ready.tables.treasure,
+  });
+  return { tables: ready.tables, strings, stringFiles, indexed, dirty: ready.dirty, profile };
+}
+
 function stringsFromFiles(files: Record<string, StringEntry[]>): StringTable {
   const strings = new StringTable();
   for (const entries of Object.values(files)) strings.add(entries);
@@ -245,7 +267,11 @@ function scaleNumericCell(row: string[], table: TsvTable, col: string, factor: n
 
 export const useEditor = create<EditorState>((set, get) => ({
   source: "empty",
+  packageKind: "none",
+  profile: "d2r",
   fileName: "",
+  zipPrefix: "",
+  excelBinCount: 0,
   archive: null,
   originalTexts: {},
   tables: {},
@@ -271,6 +297,40 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (isZipBytes(bytes)) {
+        const loose = readLooseZip(bytes);
+        const scanned = Object.entries(loose.texts)
+          .filter(([path]) => path.toLowerCase().includes("\\lng\\strings") && path.toLowerCase().endsWith(".json"))
+          .map(([, text]) => text);
+        const loaded = loadEditedTexts(loose.texts, scanned);
+        if (!Object.keys(loaded.tables).length) {
+          throw new Error(
+            "ZIP에서 엑셀 테이블을 찾지 못했습니다. Reimagined.mpq 폴더(data\\global\\excel)를 묶은 파일인지 확인하세요.",
+          );
+        }
+        set({
+          source: "mpq",
+          packageKind: "zip",
+          profile: loaded.profile,
+          fileName: file.name,
+          zipPrefix: loose.prefix,
+          excelBinCount: loose.binCount,
+          archive: null,
+          originalTexts: loose.texts,
+          tables: loaded.tables,
+          strings: loaded.strings,
+          stringFiles: loaded.stringFiles,
+          knownStringKeys: loaded.indexed.keys,
+          maxStringId: loaded.indexed.maxId,
+          stringScanComplete: scanned.length > 4,
+          dirty: loaded.dirty,
+          loading: false,
+          error: null,
+          nav: loaded.profile === "reimagined" && get().nav === "figures" ? "drops" : get().nav,
+        });
+        return;
+      }
       const archive = new MpqArchive(buf);
       const texts: Record<string, string> = {};
       const wanted = [...Object.values(EXCEL), ...Object.values(STRINGS)];
@@ -278,6 +338,8 @@ export const useEditor = create<EditorState>((set, get) => ({
         const data = archive.tryExtract(path);
         if (data) texts[path] = textDecoderFile(data);
       }
+      const modinfo = archive.tryExtract("modinfo.json");
+      if (modinfo) texts["modinfo.json"] = textDecoderFile(modinfo);
       const { tables, strings, stringFiles } = ingestTexts(texts);
       if (!Object.keys(tables).length) {
         throw new Error(
@@ -286,11 +348,11 @@ export const useEditor = create<EditorState>((set, get) => ({
       }
       const scanned: string[] = [];
       let extraStringFiles = 0;
-      for (const file of archive.files) {
-        const name = file.name.replace(/\//g, "\\").toLowerCase();
+      for (const entry of archive.files) {
+        const name = entry.name.replace(/\//g, "\\").toLowerCase();
         if (!name.endsWith(".json") || !name.includes("\\lng\\strings")) continue;
         try {
-          scanned.push(archive.extractText(file.name));
+          scanned.push(archive.extractText(entry.name));
           if (
             !name.endsWith("\\item-names.json") &&
             !name.endsWith("\\item-runes.json") &&
@@ -305,9 +367,18 @@ export const useEditor = create<EditorState>((set, get) => ({
       }
       const indexed = indexStringTexts(scanned);
       const ready = withElemSkillProps(tables, false);
+      const profile = detectModProfile({
+        modinfo: texts["modinfo.json"],
+        misc: ready.tables.misc,
+        treasure: ready.tables.treasure,
+      });
       set({
         source: "mpq",
+        packageKind: "mpq",
+        profile,
         fileName: file.name,
+        zipPrefix: "",
+        excelBinCount: 0,
         archive,
         originalTexts: texts,
         tables: ready.tables,
@@ -319,11 +390,12 @@ export const useEditor = create<EditorState>((set, get) => ({
         dirty: ready.dirty,
         loading: false,
         error: null,
+        nav: profile === "reimagined" && get().nav === "figures" ? "drops" : get().nav,
       });
     } catch (err) {
       set({
         loading: false,
-        error: err instanceof Error ? err.message : "MPQ를 열 수 없습니다",
+        error: err instanceof Error ? err.message : "모드 파일을 열 수 없습니다",
       });
     }
   },
@@ -344,7 +416,11 @@ export const useEditor = create<EditorState>((set, get) => ({
       const ready = withElemSkillProps(tables, false);
       set({
         source: "sample",
+        packageKind: "none",
+        profile: "yupgoolg",
         fileName: "yupgoolg131.mpq (샘플)",
+        zipPrefix: "",
+        excelBinCount: 0,
         archive: null,
         originalTexts: texts,
         tables: ready.tables,
@@ -841,6 +917,15 @@ export const useEditor = create<EditorState>((set, get) => ({
     return n;
   },
 
+  scaleReimaginedDrops: (kind, factor) => {
+    const table = get().tables.treasure;
+    if (!table) return 0;
+    const next = cloneTable(table);
+    const n = scaleReimaginedDrop(next, kind, factor);
+    if (n) set({ tables: { ...get().tables, treasure: next }, dirty: true });
+    return n;
+  },
+
   applyVanillaRuneNoDrop: () => {
     const table = get().tables.treasure;
     if (!table) return 0;
@@ -931,7 +1016,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
 
   exportMpq: () => {
-    const { tables, originalTexts, archive, fileName, source, stringFiles } = get();
+    const { tables, originalTexts, archive, fileName, source, stringFiles, packageKind, zipPrefix, excelBinCount } = get();
     const filled = fillStringGaps({
       monstats: tables.monstats,
       uniqueItems: tables.uniqueItems,
@@ -967,12 +1052,25 @@ export const useEditor = create<EditorState>((set, get) => ({
         : /\.mpq$/i.test(fileName)
           ? fileName
           : `${fileName || "hellforge"}.mpq`;
+    if (packageKind === "zip") {
+      if (!replacements.size) throw new Error("바뀐 엑셀이 없습니다");
+      const base = fileName.replace(/\.zip$/i, "").replace(/\.mpq$/i, "") || "reimagined";
+      return {
+        bytes: buildLoosePatch(
+          [...replacements].map(([path, data]) => ({ path, data })),
+          zipPrefix,
+        ),
+        name: `${base}-edited.zip`,
+        omittedBins: excelBinCount,
+        format: "zip" as const,
+      };
+    }
     if (archive) {
       const omitted = companionBinNamesToOmit(
         replacements.keys(),
         archive.files.map((f) => f.name),
       );
-      return { bytes: archive.rebuild(replacements), name: outName, omittedBins: omitted.size };
+      return { bytes: archive.rebuild(replacements), name: outName, omittedBins: omitted.size, format: "mpq" as const };
     }
     const packed = Object.entries(originalTexts).map(([name, text]) => {
       const n = normalizeName(name);
@@ -982,7 +1080,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     for (const [name, data] of replacements) {
       if (!packed.some((f) => f.name === name)) packed.push({ name, data });
     }
-    return { bytes: buildMpqFromFiles(packed), name: outName, omittedBins: 0 };
+    return { bytes: buildMpqFromFiles(packed), name: outName, omittedBins: 0, format: "mpq" as const };
   },
 
   changedCount: () => {

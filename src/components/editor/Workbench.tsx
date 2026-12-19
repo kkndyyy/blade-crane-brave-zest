@@ -60,6 +60,9 @@ export function Workbench() {
   const dirty = useEditor((s) => s.dirty);
   const changedCount = useEditor((s) => s.changedCount());
   const archive = useEditor((s) => s.archive);
+  const profile = useEditor((s) => s.profile);
+  const packageKind = useEditor((s) => s.packageKind);
+  const excelBinCount = useEditor((s) => s.excelBinCount);
   const [dragging, setDragging] = useState(false);
   const [appVersion, setAppVersion] = useState("");
 
@@ -82,7 +85,7 @@ export function Workbench() {
 
   const onSave = () => {
     try {
-      const { bytes, name, omittedBins } = exportMpq();
+      const { bytes, name, omittedBins, format } = exportMpq();
       const blob = new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -93,9 +96,13 @@ export function Workbench() {
       toast.success(`${name} 저장`, {
         duration: 14000,
         description:
-          omittedBins > 0
-            ? `예전 엑셀 .bin ${omittedBins}개를 빼 두었습니다. 바로가기에 -mod 모드이름 -txt 를 넣고, 게임이 실제로 여는 MPQ와 같은 이름·같은 폴더로 교체하세요. 그래도 안 되면 Saved Games\\Diablo II Resurrected 아래 모드 캐시를 지운 뒤 다시 실행하세요.`
-            : "바로가기가 여는 MPQ와 같은 이름·같은 폴더로 교체하세요. 엽굵은 -mod 모드이름 -txt 가 필요합니다.",
+          format === "zip"
+            ? `바꾼 엑셀만 담았습니다. mods\\Reimagined\\Reimagined.mpq 폴더 위에 풀어 덮어쓰세요. 바로가기에 -mod Reimagined -txt 가 있어야 합니다.${
+                omittedBins ? ` 엑셀 .bin ${omittedBins}개는 그대로 두었습니다.` : ""
+              }`
+            : omittedBins > 0
+              ? `예전 엑셀 .bin ${omittedBins}개를 빼 두었습니다. 바로가기에 -mod 모드이름 -txt 를 넣고, 게임이 실제로 여는 MPQ와 같은 이름·같은 폴더로 교체하세요. 그래도 안 되면 Saved Games\\Diablo II Resurrected 아래 모드 캐시를 지운 뒤 다시 실행하세요.`
+              : "바로가기가 여는 MPQ와 같은 이름·같은 폴더로 교체하세요. 엽굵은 -mod 모드이름 -txt 가 필요합니다.",
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "저장에 실패했습니다");
@@ -114,10 +121,10 @@ export function Workbench() {
         e.preventDefault();
         setDragging(false);
         const file =
-          [...e.dataTransfer.files].find((f) => f.name.toLowerCase().endsWith(".mpq")) ??
+          [...e.dataTransfer.files].find((f) => /\.(mpq|zip)$/i.test(f.name)) ??
           [...e.dataTransfer.files].find((f) => f.name.toLowerCase().endsWith(".d2s"));
         if (!file) {
-          toast.error("MPQ 또는 .d2s 파일을 놓아 주세요");
+          toast.error("MPQ, ZIP 또는 .d2s 파일을 놓아 주세요");
           return;
         }
         if (file.name.toLowerCase().endsWith(".d2s")) {
@@ -131,7 +138,7 @@ export function Workbench() {
     >
       {dragging ? (
         <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-bg/80 text-lg font-medium">
-          MPQ 또는 .d2s 파일을 여기에 놓으세요
+          MPQ, ZIP 또는 .d2s 파일을 여기에 놓으세요
         </div>
       ) : null}
       <header className="sticky top-0 z-20 border-b border-border bg-bg/90 backdrop-blur-sm">
@@ -143,7 +150,8 @@ export function Workbench() {
             <div className="min-w-0">
               <p className="font-display text-lg leading-none tracking-tight">헬포지</p>
               <p className="mt-1 truncate text-xs text-fg-muted">
-                엽굵 · D2R 모드 작업대{appVersion ? ` · v${appVersion}` : ""}
+                {profile === "reimagined" ? "리이매진드" : profile === "yupgoolg" ? "엽굵" : "D2R"} · 모드 작업대
+                {appVersion ? ` · v${appVersion}` : ""}
               </p>
             </div>
           </div>
@@ -154,27 +162,27 @@ export function Workbench() {
           <input
             ref={inputRef}
             type="file"
-            accept=".mpq,application/octet-stream"
+            accept=".mpq,.zip,application/zip,application/octet-stream"
             className="hidden"
             onChange={(e) => onOpen(e.target.files?.[0])}
           />
           <Button variant="secondary" size="sm" onClick={() => inputRef.current?.click()} disabled={loading}>
             <FolderOpen className="size-4" />
-            <span className="hidden sm:inline">MPQ 열기</span>
+            <span className="hidden sm:inline">모드 열기</span>
           </Button>
           <Button variant="ghost" size="sm" onClick={() => loadSample()} disabled={loading}>
             샘플
           </Button>
           <Button size="sm" onClick={onSave} disabled={source === "empty" || loading}>
             <Download className="size-4" />
-            <span className="hidden sm:inline">MPQ 저장</span>
+            <span className="hidden sm:inline">저장</span>
           </Button>
         </div>
       </header>
 
       <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:py-6">
         <nav className="flex shrink-0 gap-2 overflow-x-auto lg:w-52 lg:flex-col lg:overflow-visible">
-          {NAV.map((item) => {
+          {NAV.filter((item) => profile !== "reimagined" || item.id !== "figures").map((item) => {
             const Icon = item.icon;
             const active = nav === item.id;
             return (
@@ -193,7 +201,12 @@ export function Workbench() {
           })}
           <div className="hidden lg:mt-auto lg:block">
             <div className="rounded-lg border border-border bg-bg-elevated p-3 text-xs text-fg-muted leading-relaxed">
-              {archive ? (
+              {packageKind === "zip" ? (
+                <p>
+                  폴더형 모드입니다. 저장하면 바꾼 엑셀만 담긴 zip이 내려갑니다. 그 zip을 모드 폴더 위에 풀어 덮어쓰고,
+                  게임은 -txt 로 켜세요.
+                </p>
+              ) : archive ? (
                 <p>
                   원본 {archive.files.length.toLocaleString()}개. 수정한 엑셀만 갈아 끼우고, 짝이 되는 예전 .bin 은
                   빼서 내보냅니다. 게임은 -txt 로 켜야 반영됩니다.
@@ -216,7 +229,22 @@ export function Workbench() {
           {error ? (
             <p className="mb-3 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>
           ) : null}
-          {source === "mpq" ? (
+          {source === "mpq" && packageKind === "zip" ? (
+            <div className="mb-3 rounded-md border border-border bg-bg-elevated px-3 py-2 text-xs leading-relaxed text-fg-muted">
+              <p className="font-medium text-fg">리이매진드에 반영하려면</p>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+                <li>
+                  저장한 zip을{" "}
+                  <code className="text-[11px] text-fg">mods\Reimagined\Reimagined.mpq</code> 폴더 위에 풀어
+                  덮어쓰세요. 에셋은 그대로 두고 엑셀만 바뀝니다.
+                </li>
+                <li>
+                  바로가기에 <code className="text-[11px] text-fg">-mod Reimagined -txt</code> 가 있어야 합니다.
+                  {excelBinCount ? " -txt 가 없으면 예전 .bin 이 수정을 무시합니다." : ""}
+                </li>
+              </ol>
+            </div>
+          ) : source === "mpq" ? (
             <div className="mb-3 rounded-md border border-border bg-bg-elevated px-3 py-2 text-xs leading-relaxed text-fg-muted">
               <p className="font-medium text-fg">게임에 안 들어가면</p>
               <ol className="mt-1 list-decimal space-y-0.5 pl-4">
@@ -286,14 +314,13 @@ function Welcome({ onSample, onOpen }: { onSample: () => void; onOpen: () => voi
         드랍과 스킬을 다듬으세요
       </h1>
       <p className="mt-4 max-w-xl text-sm leading-relaxed text-fg-muted">
-        엽굵 모드 MPQ를 브라우저에서 읽고, 난이도별 유니크·세트·룬·피규어 드랍과 캐릭터/몬스터 스킬을 한글 이름으로
-        수정한 뒤 같은 이름의 .mpq 로 저장합니다. 브라우저 원본은 건드리지 않으니, 게임이 여는 모드 파일만 교체하면
-        됩니다.
+        엽굵 MPQ와 리이매진드 zip(Reimagined.mpq 폴더)을 브라우저에서 읽고, 드랍과 스킬을 수정합니다. 엽굵은 같은 이름의
+        MPQ로, 리이매진드는 바꾼 엑셀만 담긴 zip으로 저장합니다.
       </p>
       <div className="mt-8 flex flex-wrap gap-3">
         <Button size="lg" onClick={onOpen}>
           <FolderOpen className="size-4" />
-          MPQ 열기
+          모드 열기
         </Button>
         <Button size="lg" variant="secondary" onClick={onSample}>
           엽굵 샘플 불러오기
@@ -301,7 +328,7 @@ function Welcome({ onSample, onOpen }: { onSample: () => void; onOpen: () => voi
       </div>
       <ul className="mt-10 grid gap-3 sm:grid-cols-2">
         {[
-          ["MPQ 저장", "연 파일과 같은 이름으로 내려받습니다"],
+          ["저장", "엽굵은 MPQ, 리이매진드는 바꾼 엑셀만 담긴 zip"],
           ["난이도별 드랍", "노멀 / 나이트메어 / 헬 보물 클래스"],
           ["-txt 필요", "최신 엽굵은 .bin 이 있어 -txt 없이는 수정이 게임에 안 들어갑니다"],
           ["스킬 한글화", "직업·몬스터 스킬을 한국어로 표시"],

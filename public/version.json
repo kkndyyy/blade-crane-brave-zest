@@ -1,5 +1,5 @@
 {
-  "version": "1.6.28",
-  "released": "2026-12-18",
-  "notes": "Monster stat scale can target normal, nightmare, and hell separately"
+  "version": "1.6.29",
+  "released": "2026-12-19",
+  "notes": "Open Reimagined folder zips and scale orb, statue, shard, and herald weights"
 }
